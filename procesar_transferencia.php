@@ -66,7 +66,10 @@ $hashAnterior = ($ultimoBloque && !empty($ultimoBloque['hash_bloque']))
 // 4. Generar el identificador del nuevo bloque y estampa temporal UTC
 $todosBloques = obtenerTodosLosBloques($pdo);
 $idNuevoBloque = 'BLK-2024-' . str_pad((string)(count($todosBloques) + 1), 5, '0', STR_PAD_LEFT);
-$timestampUtc  = gmdate('Y-m-d\TH:i:s\Z');
+$timestampPost = trim($_POST['timestamp'] ?? '');
+$timestampUtc  = preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $timestampPost)
+    ? $timestampPost
+    : gmdate('Y-m-d\TH:i:s\Z');
 
 // 5. Estructurar el arreglo asociativo con la carga útil (payload) del bloque
 $payloadBloque = [
@@ -116,33 +119,49 @@ $datos_json = json_encode($payloadBloque, JSON_UNESCAPED_SLASHES | JSON_UNESCAPE
  *  - El bucle busca un número 'nonce' que resuelva la dificultad de 4 ceros iniciales.
  * ============================================================================
  */
-$dificultad = "0000"; // Regla de consenso: Dificultad de cuatro ceros ('0000...')
+$dificultad = "0000"; // Regla de consenso fija: Dificultad de cuatro ceros ('0000...')
+$nonceMinadoRaw = trim($_POST['nonce_minado'] ?? '');
+$hashMinado     = strtolower(trim($_POST['hash_minado'] ?? ''));
+
 $nonce = 0;
 $hash_bloque = "";
-$tiempoInicio = microtime(true);
+$minadoVerificado = false;
 
-while (true) {
-    // Concatenación del JSON canónico con el nonce evaluado
-    $candidatoTexto = $datos_json . $nonce;
+// Verificación en un solo paso del PoW ejecutado en vivo en el navegador
+if ($nonceMinadoRaw !== '' && ctype_digit($nonceMinadoRaw) && $hashMinado !== '') {
+    $nonceCandidato = (int)$nonceMinadoRaw;
+    $hashVerificado = hash('sha256', $datos_json . $nonceCandidato);
 
-    // Función nativa de hashing criptográfico SHA-256 (huella de 64 caracteres)
-    $hash_candidato = hash('sha256', $candidatoTexto);
-
-    // Verificación de dificultad: ¿el hash inicia con "0000"?
-    if (str_starts_with($hash_candidato, $dificultad)) {
-        $hash_bloque = $hash_candidato; // ¡Nonce válido encontrado!
-        break; // Romper el ciclo de minado
-    }
-
-    $nonce++;
-
-    // Límite de seguridad para evitar tiempos infinitos de ejecución
-    if ($nonce >= 5000000) {
-        die("Límite de 5,000,000 iteraciones alcanzado sin encontrar el nonce.");
+    if ($hashVerificado === $hashMinado && str_starts_with($hashVerificado, $dificultad)) {
+        $nonce = $nonceCandidato;
+        $hash_bloque = $hashVerificado;
+        $minadoVerificado = true;
     }
 }
 
-$tiempoTotal = round(microtime(true) - $tiempoInicio, 4);
+// Respaldo de seguridad: si no llegan valores válidos o no coinciden, minar en PHP con objetivo '0000'
+if (!$minadoVerificado) {
+    while (true) {
+        // Concatenación del JSON canónico con el nonce evaluado
+        $candidatoTexto = $datos_json . $nonce;
+
+        // Función nativa de hashing criptográfico SHA-256 (huella de 64 caracteres)
+        $hash_candidato = hash('sha256', $candidatoTexto);
+
+        // Verificación de dificultad: ¿el hash inicia con "0000"?
+        if (str_starts_with($hash_candidato, $dificultad)) {
+            $hash_bloque = $hash_candidato; // ¡Nonce válido encontrado!
+            break; // Romper el ciclo de minado
+        }
+
+        $nonce++;
+
+        // Límite de seguridad para evitar tiempos infinitos de ejecución
+        if ($nonce >= 5000000) {
+            die("Límite de 5,000,000 iteraciones alcanzado sin encontrar el nonce.");
+        }
+    }
+}
 
 // 6. Persistencia atómica del bloque minado en PostgreSQL mediante PDO
 $nuevoBloque = [
@@ -162,7 +181,7 @@ $nuevoBloque = [
 if (estaConectadoBD()) {
     $insertado = registrarTransaccionBloque($pdo, $nuevoBloque);
     if ($insertado) {
-        $_SESSION['flash_success'] = "¡Bloque {$idNuevoBloque} minado y registrado exitosamente en PostgreSQL! Nonce: {$nonce} | Hash: {$hash_bloque} | Tiempo: {$tiempoTotal}s";
+        $_SESSION['flash_success'] = "¡Bloque {$idNuevoBloque} minado y registrado exitosamente en PostgreSQL! Nonce: {$nonce} | Hash: {$hash_bloque}";
     } else {
         $_SESSION['flash_error'] = "Ocurrió un error al registrar el bloque en PostgreSQL.";
     }

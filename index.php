@@ -67,9 +67,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $password = trim($_POST['reg_password'] ?? '');
 
         if (!empty($nombre) && !empty($correo) && !empty($password)) {
-            if (estaConectadoBD()) {
-                // Encriptar la contraseña con password_hash() (BCrypt nativo)
-                $passwordHash = password_hash($password, PASSWORD_BCRYPT);
+    if (mb_strlen($password, 'UTF-8') > 30) {
+        $errorRegistro = "La clave no debe exceder los 30 caracteres.";
+    } elseif (estaConectadoBD()) {
+        // Encriptar la contraseña con password_hash() (BCrypt nativo)
+        $passwordHash = password_hash($password, PASSWORD_BCRYPT);
+        // ... resto de tu código de inserción ...
 
                 // Obligatoriamente rol COLECCIONISTA (usuario normal, nunca admin)
                 $tipoRol = 'COLECCIONISTA';
@@ -267,7 +270,7 @@ require_once __DIR__ . '/includes/navbar.php';
                                     <i class="bi bi-key"></i>
                                 </span>
                                 <input type="password" class="form-control bg-dark border-secondary-subtle text-light font-monospace" 
-                                       id="password" name="password" placeholder="••••••••" required autocomplete="current-password">
+                                       id="password" name="password" placeholder="••••••••" maxlength="30" required autocomplete="current-password">
                             </div>
                         </div>
 
@@ -311,7 +314,7 @@ require_once __DIR__ . '/includes/navbar.php';
                                 <div class="mb-3">
                                     <label class="form-label small text-secondary font-monospace">Clave *</label>
                                     <input type="password" name="reg_password" class="form-control form-control-sm bg-dark border-secondary-subtle text-light font-monospace" 
-                                           placeholder="••••••••" required autocomplete="new-password">
+                                           placeholder="••••••••"maxlength="30" required autocomplete="new-password">
                                    
                                 </div>
 

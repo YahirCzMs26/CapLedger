@@ -369,58 +369,56 @@ require_once __DIR__ . '/includes/navbar.php';
         const container = document.getElementById('timelineContainer');
 
         if (capBlocks.length === 0) {
-            container.innerHTML = `
-                <div class="alert alert-dark border-secondary-subtle text-secondary font-monospace small text-center">
-                    No se han registrado transferencias aún para esta pieza. Se encuentra en custodia inicial.
-                </div>
-            `;
+            container.innerHTML = `<div class="alert alert-dark border-secondary-subtle text-secondary font-monospace small text-center">No se han registrado transferencias aún para esta pieza.</div>`;
         } else {
-            container.innerHTML = capBlocks.map((block) => {
-                return `
-                    <div class="card border-secondary-subtle bg-dark p-3 font-monospace">
-                        <div class="d-flex justify-content-between align-items-center mb-2">
-                            <span class="badge bg-info-subtle text-info fw-bold fs-6">
-                                <i class="bi bi-box me-1"></i>${block.id_bloque}
-                            </span>
-                            <span class="badge bg-secondary-subtle text-secondary small">
-                                <i class="bi bi-clock me-1"></i>${block.timestamp_utc}
-                            </span>
+            container.innerHTML = capBlocks.map((block) => `
+                <div class="card border-secondary-subtle bg-dark p-3 font-monospace">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                        <span class="badge bg-info-subtle text-info fw-bold fs-6"><i class="bi bi-box me-1"></i>${block.id_bloque}</span>
+                        <span class="badge bg-secondary-subtle text-secondary small"><i class="bi bi-clock me-1"></i>${block.timestamp_utc}</span>
+                    </div>
+                    <div class="row g-2 my-1 p-2 rounded bg-black border border-secondary-subtle small">
+                        <div class="col-12 col-md-6">
+                            <span class="text-secondary d-block text-uppercase" style="font-size: 0.68rem;">Custodio Origen:</span>
+                            <span class="text-secondary-subtle d-block text-truncate">${block.due_ant}</span>
                         </div>
-
-                        <!-- Traspaso de Custodio Anterior a Nuevo Custodio -->
-                        <div class="row g-2 my-1 p-2 rounded bg-black border border-secondary-subtle small">
-                            <div class="col-12 col-md-6">
-                                <span class="text-secondary d-block text-uppercase" style="font-size: 0.68rem;">Custodio Origen:</span>
-                                <span class="text-secondary-subtle d-block text-truncate" title="${block.due_ant}">
-                                    ${block.due_ant}
-                                </span>
-                            </div>
-                            <div class="col-12 col-md-6">
-                                <span class="text-info d-block text-uppercase" style="font-size: 0.68rem;">Nuevo Custodio:</span>
-                                <span class="text-white fw-bold d-block text-truncate" title="${block.due_act}">
-                                    ${block.due_act}
-                                </span>
-                            </div>
-                        </div>
-
-                        <!-- Importe y Moneda -->
-                        <div class="d-flex justify-content-between align-items-center small my-2 text-secondary">
-                            <span>Importe: <strong class="text-warning">$${Number(block.costo).toFixed(2)} ${block.divisa || 'MXN'}</strong></span>
-                            <span>Nonce: <strong class="text-info font-monospace">${block.nonce}</strong></span>
-                        </div>
-
-                        <!-- Enlaces Criptográficos -->
-                        <div class="mt-2 pt-2 border-top border-secondary-subtle small">
-                            <div class="text-truncate text-secondary" style="font-size: 0.72rem;">
-                                <strong class="text-secondary-subtle">PREV_HASH:</strong> ${block.hash_anterior}
-                            </div>
-                            <div class="p-2 rounded bg-black mt-1 text-break text-success border border-success-subtle" style="font-size: 0.72rem;">
-                                <strong class="text-success-emphasis">HASH:</strong> ${block.hash_bloque}
-                            </div>
+                        <div class="col-12 col-md-6">
+                            <span class="text-info d-block text-uppercase" style="font-size: 0.68rem;">Nuevo Custodio:</span>
+                            <span class="text-white fw-bold d-block text-truncate">${block.due_act}</span>
                         </div>
                     </div>
-                `;
-            }).join('');
+                    <div class="d-flex justify-content-between align-items-center small my-2 text-secondary">
+                        <span>Importe: <strong class="text-warning">$${Number(block.costo).toFixed(2)} ${block.divisa || 'MXN'}</strong></span>
+                        <span>Nonce: <strong class="text-info font-monospace">${block.nonce}</strong></span>
+                    </div>
+                    
+                    <!-- AQUÍ VA EL BLOQUE DEL PUNTO 3 -->
+                    <div class="mt-2 pt-2 border-top border-secondary-subtle small">
+                        <div class="d-flex justify-content-between align-items-center gap-2 text-secondary" style="font-size: 0.72rem;">
+                            <div class="text-truncate">
+                                <strong class="text-secondary-subtle">PREV_HASH:</strong> ${block.hash_anterior}
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-1 flex-shrink-0" 
+                                    title="Copiar Hash Anterior" 
+                                    onclick="copiarHash('${block.hash_anterior}', this)">
+                                <i class="bi bi-clipboard"></i>
+                            </button>
+                        </div>
+                        <div class="p-2 rounded bg-black mt-1 text-success border border-success-subtle d-flex justify-content-between align-items-center gap-2" style="font-size: 0.72rem;">
+                            <div class="text-break">
+                                <strong class="text-success-emphasis">HASH:</strong> ${block.hash_bloque}
+                            </div>
+                            <button type="button" class="btn btn-outline-secondary btn-sm py-1 px-2 flex-shrink-0" 
+                                    title="Copiar Hash del Bloque" 
+                                    onclick="copiarHash('${block.hash_bloque}', this)">
+                                <i class="bi bi-clipboard"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <!-- FIN DEL BLOQUE DEL PUNTO 3 -->
+
+                </div>
+            `).join('');
         }
 
         const modal = new bootstrap.Modal(document.getElementById('modalTrazabilidad'));

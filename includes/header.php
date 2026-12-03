@@ -88,7 +88,56 @@ $nombreUsuario = $_SESSION['usuario'] ?? 'Invitado';
             50% { transform: scale(1.2); opacity: 1; }
             100% { transform: scale(0.95); opacity: 0.8; }
         }
+        /* Animación de destello verde para el bloque recién minado */
+        @keyframes flashBlockMined {
+            0% {
+                background-color: rgba(16, 185, 129, 0.38);
+                box-shadow: 0 0 22px rgba(16, 185, 129, 0.65);
+            }
+            60% {
+                background-color: rgba(16, 185, 129, 0.14);
+                box-shadow: 0 0 10px rgba(16, 185, 129, 0.25);
+            }
+            100% {
+                background-color: transparent;
+                box-shadow: none;
+            }
+        }
+
+        .bloque-recien-minado {
+            animation: flashBlockMined 2.6s ease-out forwards;
+        }
+
+        /* Efecto de sellado en la insignia del bloque recién minado */
+        @keyframes stampSeal {
+            0% {
+                transform: scale(1.45) rotate(-4deg);
+                opacity: 0.4;
+            }
+            60% {
+                transform: scale(0.95) rotate(1deg);
+                opacity: 1;
+            }
+            100% {
+                transform: scale(1) rotate(0deg);
+                opacity: 1;
+            }
+        }
+
+        .sello-minado {
+            display: inline-block;
+            animation: stampSeal 0.55s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
     </style>
+    <?php
+$baseUrl = rtrim(dirname($_SERVER['SCRIPT_NAME']), '/\\');
+if ($baseUrl === '/') {
+    $baseUrl = '';
+}
+?>
+
+<link rel="stylesheet"
+      href="<?= $baseUrl ?>/node_modules/driver.js/dist/driver.css">
 </head>
-<body class="d-flex flex-column min-vh-100">
+<body data-page="<?= htmlspecialchars(basename($_SERVER['PHP_SELF'], '.php')) ?>">
 

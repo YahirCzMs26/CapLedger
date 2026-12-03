@@ -51,25 +51,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
     // ACCIÓN 1: REGISTRAR NUEVA GORRA EXCLUSIVA EN EL CATÁLOGO
     // ------------------------------------------------------------------------
     if ($action === 'registrar_gorra') {
+        $imagenInput = trim($_POST['imagen_url'] ?? '');
         $nuevaGorra = [
             'id'              => strtoupper(trim($_POST['id'] ?? '')),
             'modelo'          => trim($_POST['modelo'] ?? ''),
             'coleccion'       => trim($_POST['coleccion'] ?? ''),
-            'nfc_uid'         => trim($_POST['nfc_uid'] ?? ''),
+            'nfc_uid'         => strtoupper(trim($_POST['nfc_uid'] ?? '')),
             'color_nombre'    => trim($_POST['color_nombre'] ?? ''),
             'color_hex'       => trim($_POST['color_hex'] ?? '#00daf3'),
-            'imagen_url'      => trim($_POST['imagen_url'] ?? 'assets/img/gorra-0941.png'),
+            'imagen_url'      => !empty($imagenInput) ? $imagenInput : 'assets/img/gorra-0941.png',
             'estatus'         => $_POST['estatus'] ?? 'DISPONIBLE',
             'dueno_actual_id' => intval($_POST['dueno_actual_id'] ?? 1),
         ];
 
         if (!empty($nuevaGorra['id']) && !empty($nuevaGorra['modelo']) && !empty($nuevaGorra['nfc_uid'])) {
-            if (estaConectadoBD()) {
-                $exito = registrarGorra($pdo, $nuevaGorra);
-                if ($exito) {
-                    $_SESSION['flash_success'] = "Gorra {$nuevaGorra['id']} registrada exitosamente.";
+            // 1. Validar formato hexadecimal estricto XX:XX:XX:XX:XX
+            if (!preg_match('/^([0-9A-F]{2}:){4}[0-9A-F]{2}$/', $nuevaGorra['nfc_uid'])) {
+                $_SESSION['flash_error'] = "Formato de Chip NFC inválido. Debe ser hexadecimal de 5 pares (Ej: 04:9A:22:B1:FF).";
+            } elseif (estaConectadoBD()) {
+                // 2. Validar exclusividad del NFC antes de insertar
+                $stmtNfc = $pdo->prepare("SELECT COUNT(*) FROM gorras WHERE UPPER(nfc_uid) = :nfc");
+                $stmtNfc->execute([':nfc' => $nuevaGorra['nfc_uid']]);
+
+                if ((int)$stmtNfc->fetchColumn() > 0) {
+                    $_SESSION['flash_error'] = "Error: El Chip NFC '{$nuevaGorra['nfc_uid']}' ya está asignado a otra gorra en el sistema.";
                 } else {
-                    $_SESSION['flash_error'] = "Error al insertar la gorra en la base de datos (posible ID o NFC duplicado).";
+                    $exito = registrarGorra($pdo, $nuevaGorra);
+                    if ($exito) {
+                        $_SESSION['flash_success'] = "Gorra {$nuevaGorra['id']} registrada exitosamente.";
+                    } else {
+                        $_SESSION['flash_error'] = "Error al insertar la gorra en la base de datos (posible ID duplicado).";
+                    }
                 }
             } else {
                 $_SESSION['flash_error'] = "No hay conexión con la base de datos para registrar la gorra.";
@@ -80,7 +92,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         header('Location: admin.php');
         exit;
     }
-
     // ------------------------------------------------------------------------
     // ACCIÓN 2: ALTA DE NUEVO USUARIO (GESTIÓN DE ACCESOS CON password_hash)
     // ------------------------------------------------------------------------
@@ -91,29 +102,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         $rol      = trim($_POST['rol'] ?? 'usuario');
 
         if (!empty($nombre) && !empty($correo) && !empty($password)) {
-            $passwordHash = password_hash($password, PASSWORD_BCRYPT);
-            $tipoRol = (strtolower($rol) === 'admin') ? 'ADMIN' : 'COLECCIONISTA';
-            $wallet = '0x' . strtoupper(substr(hash('sha256', $correo), 0, 4)) . '...' . strtoupper(substr(hash('sha256', $nombre . time()), 0, 4)) . ' (' . $nombre . ')';
+            if (mb_strlen($password, 'UTF-8') > 30) {
+                $_SESSION['flash_error'] = "Error: La clave no puede tener más de 30 caracteres.";
+            } else {
+                $passwordHash = password_hash($password, PASSWORD_BCRYPT);
+                $tipoRol = (strtolower($rol) === 'admin') ? 'ADMIN' : 'COLECCIONISTA';
+                $wallet = '0x' . strtoupper(substr(hash('sha256', $correo), 0, 4)) . '...' . strtoupper(substr(hash('sha256', $nombre . time()), 0, 4)) . ' (' . $nombre . ')';
 
-            try {
-                $sql = "INSERT INTO duenos (nombre, correo, direccion_wallet, tipo, password)
-                        VALUES (:nombre, :correo, :wallet, :tipo, :password)";
-                // SEGURIDAD: Uso de sentencias preparadas (prepare/execute) para evitar Inyección SQL.
-                $stmt = $pdo->prepare($sql);
-                $stmt->execute([
-                    ':nombre'   => $nombre,
-                    ':correo'   => $correo,
-                    ':wallet'   => $wallet,
-                    ':tipo'     => $tipoRol,
-                    ':password' => $passwordHash
-                ]);
+                try {
+                    $sql = "INSERT INTO duenos (nombre, correo, direccion_wallet, tipo, password)
+                            VALUES (:nombre, :correo, :wallet, :tipo, :password)";
+                    // SEGURIDAD: Uso de sentencias preparadas (prepare/execute) para evitar Inyección SQL.
+                    $stmt = $pdo->prepare($sql);
+                    $stmt->execute([
+                        ':nombre'   => $nombre,
+                        ':correo'   => $correo,
+                        ':wallet'   => $wallet,
+                        ':tipo'     => $tipoRol,
+                        ':password' => $passwordHash
+                    ]);
 
-                $_SESSION['flash_success'] = "Usuario '{$nombre}' registrado exitosamente con rol '{$tipoRol}'.";
-            } catch (PDOException $e) {
-                if ($e->getCode() == 23505) {
-                    $_SESSION['flash_error'] = "Error: El correo '{$correo}' ya se encuentra registrado en el sistema.";
-                } else {
-                    $_SESSION['flash_error'] = "Error al insertar en la base de datos: " . $e->getMessage();
+                    $_SESSION['flash_success'] = "Usuario '{$nombre}' registrado exitosamente con rol '{$tipoRol}'.";
+                } catch (PDOException $e) {
+                    if ($e->getCode() == 23505) {
+                        $_SESSION['flash_error'] = "Error: El correo '{$correo}' ya se encuentra registrado en el sistema.";
+                    } else {
+                        $_SESSION['flash_error'] = "Error al insertar en la base de datos: " . $e->getMessage();
+                    }
                 }
             }
         } else {
@@ -195,13 +210,16 @@ require_once __DIR__ . '/includes/navbar.php';
     <?php endif; ?>
 
     <!-- NOTIFICACIONES FLASH -->
-    <?php if ($flashSuccess): ?>
-        <div class="alert alert-success border-success-subtle alert-dismissible fade show d-flex align-items-center gap-2 font-monospace small" role="alert">
-            <i class="bi bi-check-circle-fill fs-5 text-success"></i>
-            <div class="flex-grow-1"><?php echo htmlspecialchars($flashSuccess, ENT_QUOTES, 'UTF-8'); ?></div>
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+     <?php if ($flashSuccess): ?>
+    <div class="alert alert-success border-success alert-dismissible fade show d-flex align-items-center gap-2 font-monospace small bloque-recien-minado" role="alert">
+        <i class="bi bi-patch-check-fill fs-4 text-success sello-minado"></i>
+        <div class="flex-grow-1">
+            <span class="badge bg-success text-dark fw-bold me-1 sello-minado">BLOQUE SELLADO</span>
+            <?php echo htmlspecialchars($flashSuccess, ENT_QUOTES, 'UTF-8'); ?>
         </div>
-    <?php endif; ?>
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+<?php endif; ?>
 
     <?php if ($flashError): ?>
         <div class="alert alert-danger border-danger-subtle alert-dismissible fade show d-flex align-items-center gap-2 font-monospace small" role="alert">
@@ -242,6 +260,8 @@ require_once __DIR__ . '/includes/navbar.php';
 
                 <div class="card-body p-4">
                     <form id="formTransferencia" method="POST" action="procesar_transferencia.php">
+                        <input type="hidden" id="nonce_minado" name="nonce_minado" value="">
+                        <input type="hidden" id="hash_minado" name="hash_minado" value="">
                         <!-- ID Bloque y Estampado de Tiempo -->
                         <div class="row g-2 mb-3">
                             <div class="col-6">
@@ -250,9 +270,9 @@ require_once __DIR__ . '/includes/navbar.php';
                                        id="txBlockId" name="block_id" value="<?php echo htmlspecialchars($siguienteIdBloque, ENT_QUOTES, 'UTF-8'); ?>" readonly>
                             </div>
                             <div class="col-6">
-                                <label class="form-label small text-secondary font-monospace text-uppercase">Estampado de Tiempo</label>
+                                <label class="form-label small text-secondary font-monospace text-uppercase">Estampado de Tiempo (UTC)</label>
                                 <input type="text" class="form-control bg-dark border-secondary-subtle text-secondary font-monospace small" 
-                                       id="txTimestamp" name="timestamp" value="<?php echo date('Y-m-d H:i:s'); ?>" readonly>
+                                       id="txTimestamp" name="timestamp" value="<?php echo gmdate('Y-m-d\TH:i:s\Z'); ?>" readonly>
                             </div>
                         </div>
 
@@ -283,9 +303,21 @@ require_once __DIR__ . '/includes/navbar.php';
                                        id="txPrevOwner" name="due_ant" readonly>
                             </div>
                             <div class="col-12 col-md-6">
-                                <label class="form-label small text-info font-monospace text-uppercase">Nuevo Dueño *</label>
-                                <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                       id="txNewOwner" name="due_act" placeholder="Ej: Vault Custody Geneva #09" required oninput="actualizarJsonCanonica()">
+                                <label for="txNewOwner" class="form-label small text-info font-monospace text-uppercase">Nuevo Dueño *</label>
+                                <select class="form-select bg-dark border-secondary-subtle text-light font-monospace small" 
+                                        id="txNewOwner" name="due_act" required onchange="actualizarJsonCanonica()">
+                                    <option value="" disabled selected>-- Selecciona un usuario o administrador --</option>
+                                    <?php foreach ($duenos as $d): ?>
+                                        <?php 
+                                            $rolEtiqueta = (strtoupper($d['tipo']) === 'ADMIN') ? 'ADMIN' : 'USUARIO';
+                                            // Se envía la dirección wallet (que ya incluye el nombre) para mantener el mismo formato que Dueño Anterior
+                                            $valorCustodio = !empty($d['direccion_wallet']) ? $d['direccion_wallet'] : $d['nombre'];
+                                        ?>
+                                        <option value="<?php echo htmlspecialchars($valorCustodio, ENT_QUOTES, 'UTF-8'); ?>">
+                                            <?php echo htmlspecialchars($d['nombre'] . ' [' . $rolEtiqueta . ']', ENT_QUOTES, 'UTF-8'); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
                         </div>
 
@@ -338,8 +370,49 @@ require_once __DIR__ . '/includes/navbar.php';
                     </span>
                     <span class="badge bg-dark border border-secondary-subtle text-secondary font-monospace small">VISTA PREVIA</span>
                 </div>
-                <div class="card-body p-3 bg-black d-flex flex-column">
-                    <pre class="mb-0 text-info font-monospace small flex-grow-1" id="jsonPreview" style="min-height: 200px; max-height: 380px; overflow-y: auto;">Generando estructura JSON...</pre>
+                <div class="card-body p-3 bg-black d-flex flex-column gap-3">
+                    <pre class="mb-0 text-info font-monospace small flex-grow-1" id="jsonPreview" style="min-height: 180px; max-height: 260px; overflow-y: auto;">Generando estructura JSON...</pre>
+
+                    <!-- VISUALIZADOR DE PRUEBA DE TRABAJO (PoW) EN VIVO (DIFICULTAD FIJA 0000) -->
+                    <div id="powVisualizerPanel" class="rounded border border-secondary-subtle bg-dark p-3">
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 pb-2 mb-3 border-bottom border-secondary-subtle">
+                            <span class="text-info font-monospace small fw-bold text-uppercase">
+                                <i class="bi bi-cpu-fill me-1"></i> Prueba de Trabajo (PoW) en Vivo
+                            </span>
+                            <div class="d-flex align-items-center gap-2">
+                                <span class="badge bg-black border border-info-subtle text-info font-monospace">
+                                    Objetivo: 0000... (4 ceros)
+                                </span>
+                                <span class="badge bg-secondary-subtle text-secondary font-monospace" id="powStatusBadge">
+                                    EN ESPERA
+                                </span>
+                            </div>
+                        </div>
+
+                        <div class="row g-2 mb-3">
+                            <div class="col-6">
+                                <div class="p-2 rounded bg-black border border-secondary-subtle">
+                                    <div class="text-secondary font-monospace text-uppercase" style="font-size: 0.68rem;">Nonce Actual</div>
+                                    <div class="fs-5 fw-bold text-info font-monospace" id="powNonceValor">0</div>
+                                </div>
+                            </div>
+                            <div class="col-6">
+                                <div class="p-2 rounded bg-black border border-secondary-subtle">
+                                    <div class="text-secondary font-monospace text-uppercase" style="font-size: 0.68rem;">Tiempo Transcurrido</div>
+                                    <div class="fs-5 fw-bold text-warning font-monospace" id="powTiempoValor">0.000 s</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="p-2 rounded bg-black border border-secondary-subtle">
+                            <div class="text-secondary font-monospace text-uppercase mb-1" style="font-size: 0.68rem;">
+                                Hash SHA-256 en Tiempo Real
+                            </div>
+                            <div class="font-monospace small text-break" id="powHashDisplay">
+                                <span class="text-secondary">Presiona "Minar Bloque y Registrar" para iniciar la prueba de trabajo...</span>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -357,47 +430,78 @@ require_once __DIR__ . '/includes/navbar.php';
         </div>
         <div class="collapse" id="collapseNuevaGorra">
             <div class="card-body p-4">
-                <form method="POST" action="admin.php">
+               <form method="POST" action="admin.php" id="formRegistrarGorra">
                     <input type="hidden" name="action" value="registrar_gorra">
                     <div class="row g-3">
+                        <!-- ID de Gorra -->
                         <div class="col-12 col-md-3">
                             <label class="form-label small text-secondary font-monospace text-uppercase">ID de Gorra *</label>
                             <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                   name="id" placeholder="Ej: GORRA-3040" required>
+                                   name="id" required>
+                            <div class="form-text text-secondary font-monospace" style="font-size: 0.72rem;">
+                                Ej: GORRA-3040
+                            </div>
                         </div>
+
+                        <!-- Modelo de Diseño -->
                         <div class="col-12 col-md-5">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Modelo de Diseño *</label>
                             <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                   name="modelo" placeholder="Ej: Apex Shadow CyberFitted 7 1/2" required>
+                                   name="modelo" required>
+                            <div class="form-text text-secondary font-monospace" style="font-size: 0.72rem;">
+                                Ej: Apex Shadow CyberFitted 7 1/2
+                            </div>
                         </div>
+
+                        <!-- Colección o Vault -->
                         <div class="col-12 col-md-4">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Colección o Vault *</label>
                             <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                   name="coleccion" placeholder="Ej: NeoTokyo Capsule 2024" required>
+                                   name="coleccion" required>
+                            <div class="form-text text-secondary font-monospace" style="font-size: 0.72rem;">
+                                Ej: NeoTokyo Capsule 2024
+                            </div>
                         </div>
+
+                        <!-- Chip NFC Físico (UID) con máscara estricta y validación de exclusividad -->
                         <div class="col-12 col-md-4">
-                            <label class="form-label small text-secondary font-monospace text-uppercase">Chip NFC Físico (UID) *</label>
-                            <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                   name="nfc_uid" placeholder="Ej: 04:9A:22:B1:FF" required>
+                            <label for="inputNfcUid" class="form-label small text-secondary font-monospace text-uppercase">Chip NFC Físico (UID) *</label>
+                            <input type="text" id="inputNfcUid" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
+                                   name="nfc_uid" maxlength="14" pattern="^([0-9A-Fa-f]{2}:){4}[0-9A-Fa-f]{2}$" 
+                                   title="Formato hexadecimal requerido: XX:XX:XX:XX:XX (ej. 04:9A:22:B1:FF)" required autocomplete="off">
+                            <div class="form-text text-secondary font-monospace" id="nfcHelpText" style="font-size: 0.72rem;">
+                                Ej: 04:9A:22:B1:FF (Solo hexadecimal 0-9, A-F)
+                            </div>
                         </div>
+
+                        <!-- Nombre del Color -->
                         <div class="col-12 col-md-4">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Nombre del Color</label>
                             <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                   name="color_nombre" placeholder="Ej: Verde Claro">
+                                   name="color_nombre">
+                            <div class="form-text text-secondary font-monospace" style="font-size: 0.72rem;">
+                                Ej: Verde Claro
+                            </div>
                         </div>
+
+                        <!-- Código Hex Color -->
                         <div class="col-12 col-md-4">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Código Hex Color</label>
                             <input type="color" class="form-control form-control-color bg-dark border-secondary-subtle w-100" 
                                    name="color_hex" value="#00daf3" title="Elige un color representativo">
                         </div>
+
+                        <!-- Ruta de Imagen -->
                         <div class="col-12 col-md-6">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Ruta de Imagen</label>
                             <input type="text" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                                   name="imagen_url" value="assets/img/gorra-0941.png">
+                                   name="imagen_url">
                             <div class="form-text text-secondary font-monospace" style="font-size: 0.72rem;">
-                                Debes agregar la imagen a la carpeta assets &gt; img &gt; nombre de como hayas guardado la imagen
+                                Ej: assets/img/gorra-0941.png (Debes agregar la imagen a la carpeta assets &gt; img)
                             </div>
                         </div>
+
+                        <!-- Estatus Inicial -->
                         <div class="col-12 col-md-3">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Estatus Inicial</label>
                             <select class="form-select bg-dark border-secondary-subtle text-light font-monospace small" name="estatus">
@@ -406,18 +510,23 @@ require_once __DIR__ . '/includes/navbar.php';
                                 <option value="BLOQUEADA">BLOQUEADA</option>
                             </select>
                         </div>
+
+                        <!-- Custodio Inicial -->
                         <div class="col-12 col-md-3">
                             <label class="form-label small text-secondary font-monospace text-uppercase">Custodio Inicial</label>
                             <select class="form-select bg-dark border-secondary-subtle text-light font-monospace small" name="dueno_actual_id">
                                 <?php foreach ($duenos as $d): ?>
-                                    <option value="<?php echo $d['id_dueno']; ?>">
-                                        <?php echo htmlspecialchars($d['nombre'], ENT_QUOTES, 'UTF-8'); ?>
+                                    <?php $rolEtiqueta = (strtoupper($d['tipo']) === 'ADMIN') ? 'ADMIN' : 'USUARIO'; ?>
+                                    <option value="<?php echo htmlspecialchars($d['id_dueno'], ENT_QUOTES, 'UTF-8'); ?>">
+                                        <?php echo htmlspecialchars($d['nombre'] . ' [' . $rolEtiqueta . ']', ENT_QUOTES, 'UTF-8'); ?>
                                     </option>
                                 <?php endforeach; ?>
                             </select>
                         </div>
+
+                        <!-- Botón Guardar -->
                         <div class="col-12 text-end mt-4">
-                            <button type="submit" class="btn btn-info font-monospace fw-bold">
+                            <button type="submit" id="btnGuardarGorra" class="btn btn-info font-monospace fw-bold">
                                 <i class="bi bi-save me-1"></i> Guardar
                             </button>
                         </div>
@@ -535,32 +644,48 @@ require_once __DIR__ . '/includes/navbar.php';
                             </tr>
                         </thead>
                         <tbody>
-                            <?php foreach ($todosBloques as $b): ?>
-                                <tr class="border-secondary-subtle">
-                                    <td>
-                                        <span class="badge bg-info-subtle text-info fw-bold"><?php echo htmlspecialchars($b['id_bloque'], ENT_QUOTES, 'UTF-8'); ?></span>
-                                    </td>
-                                    <td>
-                                        <span class="badge bg-dark border border-secondary-subtle text-light"><?php echo htmlspecialchars($b['gorra_id'], ENT_QUOTES, 'UTF-8'); ?></span>
-                                    </td>
-                                    <td class="text-truncate text-secondary" style="max-width: 150px;" title="<?php echo htmlspecialchars($b['due_ant'], ENT_QUOTES, 'UTF-8'); ?>">
-                                        <?php echo htmlspecialchars($b['due_ant'], ENT_QUOTES, 'UTF-8'); ?>
-                                    </td>
-                                    <td class="text-truncate text-white fw-bold" style="max-width: 150px;" title="<?php echo htmlspecialchars($b['due_act'], ENT_QUOTES, 'UTF-8'); ?>">
-                                        <?php echo htmlspecialchars($b['due_act'], ENT_QUOTES, 'UTF-8'); ?>
-                                    </td>
-                                    <td class="text-warning">
-                                        $<?php echo number_format((float)$b['costo'], 2); ?> <?php echo htmlspecialchars($b['divisa'], ENT_QUOTES, 'UTF-8'); ?>
-                                    </td>
-                                    <td class="text-info"><?php echo htmlspecialchars($b['nonce'], ENT_QUOTES, 'UTF-8'); ?></td>
-                                    <td>
-                                        <span class="text-success text-truncate d-inline-block" style="max-width: 200px;" title="<?php echo htmlspecialchars($b['hash_bloque'], ENT_QUOTES, 'UTF-8'); ?>">
-                                            <?php echo htmlspecialchars($b['hash_bloque'], ENT_QUOTES, 'UTF-8'); ?>
-                                        </span>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                        </tbody>
+    <?php foreach ($todosBloques as $index => $b): ?>
+        <?php $esRecienMinado = ($index === 0 && !empty($flashSuccess)); ?>
+        <tr class="border-secondary-subtle <?php echo $esRecienMinado ? 'bloque-recien-minado' : ''; ?>">
+            <td>
+                <span class="badge bg-info-subtle text-info fw-bold <?php echo $esRecienMinado ? 'sello-minado' : ''; ?>">
+                    <?php echo htmlspecialchars($b['id_bloque'], ENT_QUOTES, 'UTF-8'); ?>
+                </span>
+                <?php if ($esRecienMinado): ?>
+                    <span class="badge bg-success text-dark ms-1 sello-minado" style="font-size: 0.65rem;">
+                        <i class="bi bi-patch-check-fill me-1"></i>SELLADO
+                    </span>
+                <?php endif; ?>
+            </td>
+            <td>
+                <span class="badge bg-dark border border-secondary-subtle text-light"><?php echo htmlspecialchars($b['gorra_id'], ENT_QUOTES, 'UTF-8'); ?></span>
+            </td>
+            <td class="text-truncate text-secondary" style="max-width: 150px;" title="<?php echo htmlspecialchars($b['due_ant'], ENT_QUOTES, 'UTF-8'); ?>">
+                <?php echo htmlspecialchars($b['due_ant'], ENT_QUOTES, 'UTF-8'); ?>
+            </td>
+            <td class="text-truncate text-white fw-bold" style="max-width: 150px;" title="<?php echo htmlspecialchars($b['due_act'], ENT_QUOTES, 'UTF-8'); ?>">
+                <?php echo htmlspecialchars($b['due_act'], ENT_QUOTES, 'UTF-8'); ?>
+            </td>
+            <td class="text-warning">
+                $<?php echo number_format((float)$b['costo'], 2); ?> <?php echo htmlspecialchars($b['divisa'], ENT_QUOTES, 'UTF-8'); ?>
+            </td>
+            <td class="text-info"><?php echo htmlspecialchars($b['nonce'], ENT_QUOTES, 'UTF-8'); ?></td>
+            <td>
+                <div class="d-flex align-items-center gap-2">
+                    <span class="text-success text-truncate d-inline-block" style="max-width: 170px;" title="<?php echo htmlspecialchars($b['hash_bloque'], ENT_QUOTES, 'UTF-8'); ?>">
+                        <?php echo htmlspecialchars($b['hash_bloque'], ENT_QUOTES, 'UTF-8'); ?>
+                    </span>
+                    <button type="button"
+                            class="btn btn-outline-secondary btn-sm py-0 px-1"
+                            title="Copiar Hash SHA-256"
+                            onclick="copiarHash('<?php echo htmlspecialchars($b['hash_bloque'], ENT_QUOTES, 'UTF-8'); ?>', this)">
+                        <i class="bi bi-clipboard"></i>
+                    </button>
+                </div>
+            </td>
+        </tr>
+    <?php endforeach; ?>
+</tbody>
                     </table>
                 </div>
             </div>
@@ -703,9 +828,9 @@ require_once __DIR__ . '/includes/navbar.php';
                     <div class="mb-3">
                         <label class="form-label small text-secondary font-monospace text-uppercase">Clave *</label>
                         <input type="password" name="password" class="form-control bg-dark border-secondary-subtle text-light font-monospace small" 
-                               placeholder="••••••••" required autocomplete="new-password">
+                               placeholder="••••••••"  maxlength="30"required autocomplete="new-password">
                         <div class="form-text text-secondary font-monospace" style="font-size: 0.72rem;">
-                            Se guardará encriptada con <code>password_hash()</code>.
+                            Máximo 30 caracteres. Se guardará encriptada (hashed) con <code>password_hash()</code>.
                         </div>
                     </div>
 
@@ -730,15 +855,210 @@ require_once __DIR__ . '/includes/navbar.php';
     </div>
 </div>
 
-<!-- SCRIPTS: PREPARACIÓN DE DATOS Y FILTROS EN VANILLA JS -->
+<!-- SCRIPTS: PREPARACIÓN DE DATOS, VALIDACIÓN NFC Y FILTROS EN VANILLA JS -->
 <script>
     let canonicalObject = null;
+    // Lista de NFC ya registrados cargados desde PHP
+    const nfcExistentes = <?php echo json_encode(array_map(fn($g) => strtoupper($g['nfc_uid']), $gorras)); ?>;
 
-    document.addEventListener("DOMContentLoaded", () => {
+   document.addEventListener("DOMContentLoaded", () => {
         alCambiarGorra();
         actualizarJsonCanonica();
         inicializarFiltrosVanilla();
+        inicializarValidacionNfc();
+
+        const formTx = document.getElementById("formTransferencia");
+        const btnMinar = document.getElementById("btnMinarEnServidor");
+        if (formTx && btnMinar) {
+            let minadoEnCurso = false;
+
+            formTx.addEventListener("submit", function (e) {
+                e.preventDefault();
+
+                if (minadoEnCurso) {
+                    return;
+                }
+                if (!formTx.checkValidity()) {
+                    formTx.reportValidity();
+                    return;
+                }
+
+                minadoEnCurso = true;
+                btnMinar.disabled = true;
+                btnMinar.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>Minando PoW (0000...) en Vivo...';
+
+                // Actualizar estampa de tiempo UTC exacta antes de construir la cadena canónica
+                const tsInput = document.getElementById("txTimestamp");
+                if (tsInput) {
+                    tsInput.value = new Date().toISOString().slice(0, 19) + "Z";
+                }
+                actualizarJsonCanonica();
+
+                const datosJson = JSON.stringify(canonicalObject);
+                const inputNonce = document.getElementById("nonce_minado");
+                const inputHash = document.getElementById("hash_minado");
+                const powNonceEl = document.getElementById("powNonceValor");
+                const powTimeEl = document.getElementById("powTiempoValor");
+                const powHashEl = document.getElementById("powHashDisplay");
+                const powStatusBadge = document.getElementById("powStatusBadge");
+
+                if (inputNonce) inputNonce.value = "";
+                if (inputHash) inputHash.value = "";
+
+                if (!window.crypto || !window.crypto.subtle) {
+                    if (powStatusBadge) {
+                        powStatusBadge.className = "badge bg-warning text-dark font-monospace";
+                        powStatusBadge.textContent = "RESPALDO SERVIDOR";
+                    }
+                    HTMLFormElement.prototype.submit.call(formTx);
+                    return;
+                }
+
+                if (powStatusBadge) {
+                    powStatusBadge.className = "badge bg-info text-dark font-monospace";
+                    powStatusBadge.innerHTML = '<span class="spinner-border spinner-border-sm me-1" style="width:0.65rem;height:0.65rem;"></span>MINANDO (0000)';
+                }
+
+                const DIFICULTAD = "0000";
+                const LOTE_POR_FRAME = 320;
+                const MAX_ITERACIONES = 5000000;
+                const encoder = new TextEncoder();
+                const inicioTiempo = performance.now();
+                let nonceActual = 0;
+
+                function mostrarHashEnPantalla(hex, encontrado) {
+                    if (!powHashEl) return;
+                    if (encontrado) {
+                        const prefijo = hex.slice(0, 4);
+                        const resto = hex.slice(4);
+                        powHashEl.innerHTML =
+                            '<span class="bg-success text-dark fw-bold px-1 rounded me-1">' + prefijo + '</span>' +
+                            '<span class="text-success fw-semibold">' + resto + '</span>';
+                    } else {
+                        let ceros = 0;
+                        while (ceros < 4 && hex[ceros] === "0") {
+                            ceros++;
+                        }
+                        if (ceros > 0) {
+                            powHashEl.innerHTML =
+                                '<span class="text-warning fw-bold">' + hex.slice(0, ceros) + '</span>' +
+                                '<span class="text-info">' + hex.slice(ceros) + '</span>';
+                        } else {
+                            powHashEl.innerHTML = '<span class="text-info">' + hex + '</span>';
+                        }
+                    }
+                }
+
+                async function minarFrame() {
+                    const inicioBatch = nonceActual;
+                    const promesas = [];
+
+                    for (let i = 0; i < LOTE_POR_FRAME && (inicioBatch + i) < MAX_ITERACIONES; i++) {
+                        const candidato = datosJson + (inicioBatch + i);
+                        promesas.push(crypto.subtle.digest("SHA-256", encoder.encode(candidato)));
+                    }
+
+                    const buffers = await Promise.all(promesas);
+                    let hashEncontrado = "";
+                    let nonceEncontrado = -1;
+                    let ultimoHashFrame = "";
+
+                    for (let i = 0; i < buffers.length; i++) {
+                        const bytes = new Uint8Array(buffers[i]);
+                        let hex = "";
+                        for (let j = 0; j < bytes.length; j++) {
+                            hex += bytes[j].toString(16).padStart(2, "0");
+                        }
+                        ultimoHashFrame = hex;
+                        if (hex.startsWith(DIFICULTAD)) {
+                            nonceEncontrado = inicioBatch + i;
+                            hashEncontrado = hex;
+                            break;
+                        }
+                    }
+
+                    const segundos = (performance.now() - inicioTiempo) / 1000;
+                    if (powTimeEl) {
+                        powTimeEl.textContent = segundos.toFixed(3) + " s";
+                    }
+
+                    if (nonceEncontrado !== -1) {
+                        if (powNonceEl) powNonceEl.textContent = nonceEncontrado.toLocaleString("es-MX");
+                        mostrarHashEnPantalla(hashEncontrado, true);
+
+                        if (powStatusBadge) {
+                            powStatusBadge.className = "badge bg-success text-dark font-monospace fw-bold";
+                            powStatusBadge.innerHTML = '<i class="bi bi-patch-check-fill me-1"></i>BLOQUE MINADO';
+                        }
+
+                        if (inputNonce) inputNonce.value = String(nonceEncontrado);
+                        if (inputHash) inputHash.value = hashEncontrado;
+
+                        btnMinar.classList.remove("btn-info");
+                        btnMinar.classList.add("btn-success");
+                        btnMinar.innerHTML = '<i class="bi bi-patch-check-fill me-2"></i>¡Hash 0000 Encontrado! Guardando...';
+
+                        setTimeout(() => {
+                            HTMLFormElement.prototype.submit.call(formTx);
+                        }, 1000);
+                        return;
+                    }
+
+                    nonceActual += buffers.length;
+                    if (powNonceEl) powNonceEl.textContent = nonceActual.toLocaleString("es-MX");
+                    if (ultimoHashFrame) mostrarHashEnPantalla(ultimoHashFrame, false);
+
+                    if (nonceActual >= MAX_ITERACIONES) {
+                        HTMLFormElement.prototype.submit.call(formTx);
+                        return;
+                    }
+
+                    requestAnimationFrame(() => {
+                        minarFrame().catch(() => {
+                            HTMLFormElement.prototype.submit.call(formTx);
+                        });
+                    });
+                }
+
+                requestAnimationFrame(() => {
+                    minarFrame().catch(() => {
+                        HTMLFormElement.prototype.submit.call(formTx);
+                    });
+                });
+            });
+        }
     });
+
+    // ========================================================================
+    // VALIDACIÓN Y AUTO-FORMATEO DE CHIP NFC (PUNTO 3)
+    // ========================================================================
+    function inicializarValidacionNfc() {
+        const inputNfc = document.getElementById("inputNfcUid");
+        const nfcHelp = document.getElementById("nfcHelpText");
+        const btnGuardar = document.getElementById("btnGuardarGorra");
+
+        if (inputNfc) {
+            inputNfc.addEventListener("input", function () {
+                // 1. Eliminar todo lo que NO sea hexadecimal (0-9, A-F) y pasar a mayúsculas
+                let limpio = this.value.replace(/[^0-9A-Fa-f]/g, "").toUpperCase().slice(0, 10);
+
+                // 2. Insertar ':' automáticamente cada 2 caracteres (ej: 04:9A:22:B1:FF)
+                let formateado = limpio.match(/.{1,2}/g)?.join(":") || "";
+                this.value = formateado;
+
+                // 3. Verificar exclusividad en tiempo real contra los NFC registrados
+                if (nfcExistentes.includes(formateado)) {
+                    this.classList.add("is-invalid");
+                    nfcHelp.innerHTML = '<span class="text-danger fw-bold"><i class="bi bi-exclamation-triangle-fill me-1"></i> Este Chip NFC ya está registrado en otra gorra.</span>';
+                    if (btnGuardar) btnGuardar.disabled = true;
+                } else {
+                    this.classList.remove("is-invalid");
+                    nfcHelp.innerHTML = 'Ej: 04:9A:22:B1:FF (Solo hexadecimal 0-9, A-F)';
+                    if (btnGuardar) btnGuardar.disabled = false;
+                }
+            });
+        }
+    }
 
     function alCambiarGorra() {
         const select = document.getElementById("txCapSelect");
@@ -753,6 +1073,18 @@ require_once __DIR__ . '/includes/navbar.php';
 
         prevOwnerInput.value = prevOwner;
 
+        const newOwnerSelect = document.getElementById("txNewOwner");
+        if (newOwnerSelect) {
+            Array.from(newOwnerSelect.options).forEach(opt => {
+                if (opt.value !== "") {
+                    opt.disabled = (opt.value === prevOwner);
+                }
+            });
+            if (newOwnerSelect.value === prevOwner) {
+                newOwnerSelect.value = "";
+            }
+        }
+
         if (status === 'BLOQUEADA') {
             hint.innerHTML = '<span class="text-danger fw-bold"><i class="bi bi-lock-fill me-1"></i> GORRA BLOQUEADA: No se admiten transferencias por disputa de custodia.</span>';
             if (btnMinarServidor) btnMinarServidor.disabled = true;
@@ -765,14 +1097,14 @@ require_once __DIR__ . '/includes/navbar.php';
     }
 
     function actualizarJsonCanonica() {
-        const blockId = document.getElementById("txBlockId")?.value || "";
-        const timestamp = document.getElementById("txTimestamp")?.value || "";
-        const capId = document.getElementById("txCapSelect")?.value || "";
-        const prevOwner = document.getElementById("txPrevOwner")?.value || "";
+        const blockId = document.getElementById("txBlockId")?.value.trim() || "";
+        const timestamp = document.getElementById("txTimestamp")?.value.trim() || "";
+        const capId = document.getElementById("txCapSelect")?.value.trim() || "";
+        const prevOwner = document.getElementById("txPrevOwner")?.value.trim() || "";
         const newOwner = document.getElementById("txNewOwner")?.value.trim() || "[NUEVO_CUSTODIO]";
         const cost = parseFloat(document.getElementById("txCost")?.value) || 0;
-        const currency = document.getElementById("txCurrency")?.value || "MXN";
-        const prevHash = document.getElementById("txPrevHash")?.value || "";
+        const currency = document.getElementById("txCurrency")?.value.trim() || "MXN";
+        const prevHash = document.getElementById("txPrevHash")?.value.trim() || "";
 
         canonicalObject = {
             id_bloque: blockId,
@@ -795,7 +1127,6 @@ require_once __DIR__ . '/includes/navbar.php';
     // FILTROS EN TIEMPO REAL CON VANILLA JAVASCRIPT PURO (KEYUP)
     // ========================================================================
     function inicializarFiltrosVanilla() {
-        // 1. Filtro para la tabla Gorras Existentes
         const inputGorras = document.getElementById("buscarGorras");
         if (inputGorras) {
             inputGorras.addEventListener("keyup", function() {
@@ -808,7 +1139,6 @@ require_once __DIR__ . '/includes/navbar.php';
             });
         }
 
-        // 2. Filtro para la tabla Libro Mayor
         const inputLibroMayor = document.getElementById("buscarLibroMayor");
         if (inputLibroMayor) {
             inputLibroMayor.addEventListener("keyup", function() {
@@ -821,7 +1151,6 @@ require_once __DIR__ . '/includes/navbar.php';
             });
         }
 
-        // 3. Filtro para la tabla Gestión de Usuarios
         const inputUsuarios = document.getElementById("buscarUsuarios");
         if (inputUsuarios) {
             inputUsuarios.addEventListener("keyup", function() {

@@ -240,4 +240,43 @@ function registrarTransaccionBloque($conexion, $bloque) {
         return false;
     }
 }
+/**
+ * Obtiene las gorras que pertenecen actualmente al usuario y aquellas
+ * que estuvieron bajo su custodia en transacciones pasadas.
+ */
+function obtenerMisGorras($conexion, $usuarioId, $nombreUsuario) {
+    if (!$conexion) return ['actuales' => [], 'anteriores' => []];
+
+    // 1. Obtener todas las gorras con su dueño actual
+    $todasGorras = obtenerGorras($conexion, 'ALL', '');
+
+    // 2. Obtener todas las transacciones donde participó el usuario (como dueño anterior o nuevo)
+    $stmt = $conexion->prepare("
+        SELECT DISTINCT gorra_id 
+        FROM transacciones 
+        WHERE due_ant ILIKE :patron OR due_act ILIKE :patron
+    ");
+    $stmt->execute([':patron' => '%' . trim($nombreUsuario) . '%']);
+    $idsHistoricos = $stmt->fetchAll(PDO::FETCH_COLUMN);
+
+    $actuales = [];
+    $anteriores = [];
+
+    foreach ($todasGorras as $gorra) {
+        $esDuenoActual = ((int)$gorra['dueno_actual_id'] === (int)$usuarioId)
+                      || (stripos($gorra['dueno_actual'], $nombreUsuario) !== false)
+                      || (stripos($gorra['nombre_dueno'], $nombreUsuario) !== false);
+
+        if ($esDuenoActual) {
+            $actuales[] = $gorra;
+        } elseif (in_array($gorra['id'], $idsHistoricos, true)) {
+            $anteriores[] = $gorra;
+        }
+    }
+
+    return [
+        'actuales'   => $actuales,
+        'anteriores' => $anteriores
+    ];
+}
 ?>
